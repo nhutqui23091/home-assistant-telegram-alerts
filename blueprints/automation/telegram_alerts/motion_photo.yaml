@@ -1,0 +1,166 @@
+blueprint:
+  name: "Telegram alert: motion photo with a button"
+  description: >
+    When a sensor detects motion, take a camera photo and send it to Telegram
+    with an action button and an Ignore button. An AI model can add a line about
+    what is in the photo. WhatsApp and Zalo can get a text copy.
+
+    Use it together with the "Telegram alert: run a button" blueprint, which
+    does the work when you tap.
+  domain: automation
+  author: nhutqui23091
+  source_url: https://github.com/nhutqui23091/home-assistant-telegram-alerts/blob/main/blueprints/automation/telegram_alerts/motion_photo.yaml
+  homeassistant:
+    min_version: "2026.2.0"
+  input:
+    motion_sensor:
+      name: Motion sensor
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    camera:
+      name: Camera
+      selector:
+        entity:
+          filter:
+            - domain: camera
+    title:
+      name: Message
+      description: The time is added after it.
+      default: "Motion in the yard"
+      selector:
+        text:
+    button_text:
+      name: Button text
+      description: Do not use a comma or a colon.
+      default: "Turn on the light"
+      selector:
+        text:
+    button_command:
+      name: Button command
+      description: Use the same command in the "run a button" blueprint.
+      default: "/yard_light"
+      selector:
+        text:
+    cooldown:
+      name: Quiet time after an alert
+      description: No new alert is sent during this time.
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 3600
+          unit_of_measurement: seconds
+    more:
+      name: More options
+      icon: mdi:tune
+      collapsed: true
+      input:
+        photo_folder:
+          name: Photo folder
+          description: >
+            Photos are kept for about a month, then replaced. Do not use the www
+            folder: files in it can be opened without a login. Give each camera
+            its own folder.
+          default: /media/telegram_alerts
+          selector:
+            text:
+        use_ai:
+          name: Let AI describe the photo
+          description: >
+            Set up an AI integration and a preferred AI task entity first, or
+            alerts will stop. A cloud AI
+            receives the photo.
+          default: false
+          selector:
+            boolean:
+        ai_instructions:
+          name: What to ask the AI
+          default: >-
+            This photo is from my yard camera. Is there a person in it?
+            Answer in one short sentence.
+          selector:
+            text:
+              multiline: true
+        also_do:
+          name: Also do this
+          description: >
+            Runs after the Telegram message, even if Telegram failed. Use
+            {{ message }} for the alert text.
+          default: []
+          selector:
+            action:
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input motion_sensor
+    from: "off"
+    to: "on"
+
+variables:
+  title: !input title
+  camera_entity: !input camera
+  photo_folder: !input photo_folder
+  # The name changes every minute. If the snapshot fails, no file has this
+  # name, so yesterday's photo is not sent as if it were new.
+  photo_path: "{{ photo_folder }}/{{ now().strftime('%d_%H%M') }}.jpg"
+  button_text: !input button_text
+  button_command: !input button_command
+  use_ai: !input use_ai
+  headline: "{{ title }} at {{ now().strftime('%H:%M') }}"
+  keyboard: "{{ [button_text ~ ':' ~ button_command ~ ',Ignore:/ignore'] }}"
+
+actions:
+  - variables:
+      ai: {}
+      photo: {}
+  - action: camera.snapshot
+    target:
+      entity_id: !input camera
+    data:
+      filename: "{{ photo_path }}"
+    continue_on_error: true
+  - if:
+      - condition: template
+        value_template: "{{ use_ai }}"
+    then:
+      - action: ai_task.generate_data
+        data:
+          task_name: Telegram photo alert
+          instructions: !input ai_instructions
+          attachments:
+            - media_content_id: "media-source://camera/{{ camera_entity }}"
+              media_content_type: image/jpeg
+        response_variable: ai
+        continue_on_error: true
+  - variables:
+      # Telegram allows 1024 characters in a photo caption.
+      message: "{{ (headline ~ '. ' ~ ((ai or {}).get('data') or ''))[:1000] | trim }}"
+  - action: telegram_bot.send_photo
+    data:
+      file: "{{ photo_path }}"
+      caption: "{{ message }}"
+      parse_mode: plain_text
+      inline_keyboard: "{{ keyboard }}"
+    response_variable: photo
+    continue_on_error: true
+  - if:
+      - condition: template
+        value_template: "{{ not (photo or {}).get('chats') }}"
+    then:
+      - action: telegram_bot.send_message
+        data:
+          message: "{{ message }} (The photo could not be sent.)"
+          parse_mode: plain_text
+          inline_keyboard: "{{ keyboard }}"
+        continue_on_error: true
+  - if:
+      - condition: template
+        value_template: "{{ true }}"
+    then: !input also_do
+  - delay:
+      seconds: !input cooldown

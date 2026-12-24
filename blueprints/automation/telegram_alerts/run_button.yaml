@@ -1,0 +1,79 @@
+blueprint:
+  name: "Telegram alert: run a button"
+  description: >
+    Runs your actions when you tap a button in Telegram, or type the same
+    command to your bot. Only chats on the bot's allowed list are accepted.
+  domain: automation
+  author: nhutqui23091
+  source_url: https://github.com/nhutqui23091/home-assistant-telegram-alerts/blob/main/blueprints/automation/telegram_alerts/run_button.yaml
+  homeassistant:
+    min_version: "2026.2.0"
+  input:
+    bot_event:
+      name: Telegram bot event
+      description: The "update event" entity that your Telegram bot created.
+      selector:
+        entity:
+          filter:
+            - integration: telegram_bot
+              domain: event
+    command:
+      name: Button command
+      default: "/yard_light"
+      selector:
+        text:
+    actions:
+      name: What to do
+      selector:
+        action:
+    reply:
+      name: Reply
+      description: Shown in Telegram when it is done.
+      default: "Light is on"
+      selector:
+        text:
+
+mode: queued
+max: 5
+
+triggers:
+  - trigger: state
+    entity_id: !input bot_event
+    not_from:
+      - unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+variables:
+  command: !input command
+  reply: !input reply
+  event_type: "{{ trigger.to_state.attributes.get('event_type') }}"
+  tapped: "{{ trigger.to_state.attributes.get('command') }}"
+
+conditions:
+  - condition: template
+    value_template: >
+      {{ event_type in ['telegram_callback', 'telegram_command']
+         and tapped == command }}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ true }}"
+    then: !input actions
+  - if:
+      - condition: template
+        value_template: "{{ event_type == 'telegram_callback' }}"
+    then:
+      - action: telegram_bot.answer_callback_query
+        data:
+          callback_query_id: "{{ trigger.to_state.attributes.id }}"
+          message: "{{ reply }}"
+        continue_on_error: true
+    else:
+      - action: telegram_bot.send_message
+        data:
+          message: "{{ reply }}"
+          parse_mode: plain_text
+        continue_on_error: true

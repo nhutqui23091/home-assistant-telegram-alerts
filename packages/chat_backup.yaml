@@ -1,0 +1,14 @@
+# Optional: send a text copy of each alert to WhatsApp or Zalo.
+# Delete the part you do not use. The keys live in secrets.yaml.
+rest_command:
+  # CallMeBot, a third-party service. Text only, to your own number.
+  whatsapp_text:
+    url: !secret whatsapp_callmebot_url
+    method: get
+
+  # Official Zalo Bot API. Text only here, up to 2000 characters.
+  zalo_text:
+    url: !secret zalo_bot_url
+    method: post
+    content_type: "application/json; charset=utf-8"
+    payload: !secret zalo_bot_payload
